@@ -3,8 +3,9 @@
 생성된 2000장 풀(out/on_w1.05)에서 고정 인덱스(cand_joint_on_quota_rand_idx.json)로
 정확히 1000장을 골라 0000.png~0999.png 로 재명명 후 zip 으로 묶는다.
 
-인덱스는 결정적(아래 'curation_search_reference.py' 로 산출, seed 0)이므로
-같은 풀에 대해 항상 동일한 1000장을 선택한다. -> 큐레이션 단계는 완전 재현된다.
+인덱스는 결정적(레퍼런스 InceptionV3 feature 에 kmeans(k=100) 군집-quota + 군집내 random,
+seed 0 으로 1회 산출해 동결)이므로 같은 풀에 대해 항상 동일한 1000장을 선택한다.
+-> 큐레이션 단계는 완전 재현된다.
 
 사용:
   python select_submission.py --pool out/on_w1.05 --out sub_joint_qrand

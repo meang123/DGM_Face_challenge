@@ -12,7 +12,7 @@
 
 - **Base model:** Latent Flow Matching (LFM), backbone **DiT-L/2**. VAE latent(32×32×4)
   공간에서 velocity field 를 학습하는 flow-matching 생성모델. 공개 **FFHQ-256 사전학습
-  체크포인트(`model_475.pth`)** 에서 출발.
+  체크포인트**에서 출발.
 - **Fine-tuning:** CelebV-HQ 비정렬 프레임에 **120 epoch 파인튜닝**. 정칙화로 **LayerSync**
   (DiT 블록 8↔16 자기증류, stop-gradient teacher, cosine loss, λ=0.2) 적용 — 추가 파라미터 0.
 - **Sampling:** **Autoguidance** — 메인(epoch 120)을 같은 학습의 약한 체크포인트(epoch 10)로
@@ -46,6 +46,22 @@
 
 생성은 2단계입니다 — **Stage 1** `generate_autoguidance.py` 로 2000장 풀 생성 →
 **Stage 2** `select_submission.py` 로 고정 인덱스에 따라 1000장 선택.
+
+```bash
+# Stage 1 — 2000장 풀 생성 (이메일로 받은 model_120.pth / model_10.pth 를 exp/ 에 둔 뒤 실행)
+#   실제 제출 풀과 동일 설정: adaptive dopri5 + TF32(--deterministic 미사용), seed 0, batch 200
+python generate_autoguidance.py \
+  --exp_dir exp --main_ckpt exp/model_120.pth --bad_ckpt exp/model_10.pth \
+  --w 1.05 --n 2000 --batch 200 --seed 0 --method dopri5 \
+  --vae stabilityai/sd-vae-ft-mse --outdir out/on_w1.05
+
+# Stage 2 — 고정 인덱스(seed 0)로 정확히 1000장 선택 → sub_joint_qrand.zip
+python select_submission.py --pool out/on_w1.05 --out sub_joint_qrand
+```
+
+> Stage 1 은 `--deterministic` 없이 adaptive dopri5 로 돌리므로(실제 제출과 동일) GPU·부동소수
+> 차이로 풀이 픽셀 단위로는 달라질 수 있습니다(아래 ① 참고). 픽셀 단위 검증이 목표라면 Stage 1 을
+> 건너뛰고 동봉된 `pool_on_w1.05/` 로 ②의 명령만 실행하세요.
 
 ---
 
@@ -94,9 +110,6 @@ python select_submission.py --pool pool_on_w1.05 --out sub_joint_qrand
 | `EMA.py`, `ddp_utils.py` | EMA / 분산 학습 유틸 |
 | `precompute_latents.py`, `resize_noalign.py` | VAE latent 사전계산 / 비정렬 256 전처리 |
 
-> **LayerSync**: 원본(EPFL, arXiv:2510.12581)의 자기증류 손실을 `train_flow_latent.py`(DiT 블록 8↔16, λ=0.2)에
-> **포팅**해 적용했습니다. 원본 repo 의 LoRA/평가 등 무관 코드는 포함하지 않습니다.
-
 **② 생성 — Autoguidance**
 | 파일 | 설명 |
 |---|---|
@@ -121,18 +134,40 @@ python select_submission.py --pool pool_on_w1.05 --out sub_joint_qrand
 |---|---|
 | `pool_on_w1.05/` | 생성 풀 2000장 — ② 검증 기준 |
 | `sub_joint_qrand.zip` | 실제 제출 1000장 — 대조용 |
-| `requirements.txt` | 추론·검증 의존성(torch 2.7.0 / CUDA 12.8). **학습**은 추가로 `accelerate`·`wandb`·`lmdb` + CelebV-HQ 데이터셋 필요 |
+| `requirements.txt` | 추론(생성) 의존성(torch 2.7.0 / CUDA 12.8). **평가**는 추가로 `torch-fidelity`·`top-pr`, **학습**은 추가로 `accelerate`·`wandb` + CelebV-HQ 비정렬 데이터셋 필요 |
 
 ---
 
-## 출처(Attribution) · 가중치
+## 출처 · 오픈소스 클론/수정 (재현 평가용)
 
-- base model = **LFM**(VinAI, arXiv:2307.08698, `LFM_LICENSE`) · 정칙화 = **LayerSync**(EPFL, arXiv:2510.12581) ·
-  샘플링 가이던스 = **Autoguidance**(NVIDIA, NeurIPS 2024). 본 레포는 이 위에 **비정렬 CelebV-HQ 파인튜닝
-  + autoguidance + stratified 큐레이션**을 구현한 것입니다.
-- **가중치**(`model_120.pth` + `model_10.pth` + `vae_sdmse/`, 합 약 3.8GB)는 GitHub 파일 크기 제한으로
-  레포 미포함 — 대회 **5GB 이메일 채널**로 별도 제출.
-- 인터넷 수집 실제 이미지나 외부 생성 서비스 결과물은 일절 사용하지 않았으며, 모두 위 파이프라인으로
-  직접 생성·선택한 이미지입니다.
+LFM 위에 **비정렬 CelebV-HQ 파인튜닝 + Autoguidance + stratified 큐레이션**을 얹었습니다.
+**코드를 git clone 한 것은 LFM 하나**이고, Autoguidance·LayerSync 는 **방법(수식/손실)만 본 레포에 직접 구현**했습니다
+(원본 repo 를 import·동봉하지 않음 → pip + 본 레포 코드만으로 동작).
+
+- **LFM** — base codebase. AGPL-3.0(`LFM_LICENSE`). `git clone https://github.com/VinAIResearch/LFM.git`
+  - 그대로: `models/DiT.py`, `EMA.py` · 트리밍(DiT·celebvhq 분기만 남김): `models/__init__.py`, `datasets_prep/__init__.py`
+  - 대폭 수정: `train_flow_latent.py`(LayerSync 손실 인라인 + accelerate) · 신규 작성: `datasets_prep/celebvhq_dataset.py`, `precompute_latents.py`
+- **Autoguidance** (NVIDIA, NeurIPS 2024, arXiv:2406.02507) — edm2 `generate_images.py` 의 `lerp` 수식을
+  `generate_autoguidance.py` 에 velocity 공간으로 재구현(`v=w·v_main+(1−w)·v_bad`). 참고: github.com/NVlabs/edm2
+- **LayerSync** (EPFL, MIT, arXiv:2510.12581) — `transport.py` 의 cosine 자기증류 손실을
+  `train_flow_latent.py` 에 이식(블록 8↔16, λ=0.2). 참고: github.com/vita-epfl/LayerSync
+
+> `LayerSync/`·`models/guided_diffusion/` 폴더는 `.pyc` 잔재(소스 없음)로 import 되지 않으며 `.gitignore` 로 GitHub 업로드에서 제외됩니다.
+
+---
+
+## 가중치 (이메일 5GB 채널 — 합 ≈ 3.72GB ≤ 5GB)
+
+| 파일 | 크기 | 용도 |
+|---|---|---|
+| `model_120.pth` | 1.70 GB | autoguidance **main** (비정렬 파인튜닝 120ep) |
+| `model_10.pth` | 1.70 GB | autoguidance **bad** (같은 런 10ep) |
+| `vae_sdmse/` (SD-VAE-ft-mse) | 0.32 GB | latent→이미지 디코더 |
+
+받은 `model_120.pth`·`model_10.pth` 를 `exp/` 에 두면 위 **Stage 1** 이 그대로 동작합니다
+(`vae_sdmse/` 동봉 시 `--vae vae_sdmse`, 미동봉이면 기본값으로 HuggingFace 자동 다운로드).
+`*.pth`/`vae_sdmse/` 는 `.gitignore` 로 레포 미포함.
+
+- 인터넷 수집 실제 이미지·외부 생성 서비스 결과물은 일절 사용하지 않았으며, 모두 위 파이프라인으로 직접 생성·선택했습니다.
 
 
