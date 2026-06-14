@@ -15,6 +15,10 @@
 import argparse
 import os
 
+# 작은 GPU(≤12GB)에서 두 DiT 모델 상주 + dopri5 단편화로 VAE 디코드가 OOM 나는 것을 완화.
+# 할당자 설정일 뿐 수치/이미지에는 영향 없음. 사용자가 미리 설정하면 그 값을 존중(setdefault).
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+
 import torch
 import torch.nn as nn
 import torchvision
@@ -127,6 +131,10 @@ def main():
     p.add_argument("--t_hi", type=float, default=None,
                    help="(선택) guidance interval 상한 (예: 고노이즈만 켜려면 --t_lo 0.4 --t_hi 1.0)")
     p.add_argument("--vae", default="stabilityai/sd-vae-ft-mse")
+    p.add_argument("--dec_batch", type=int, default=8,
+                   help="VAE 디코드 청크 크기(생성 batch 와 무관, 메모리 전용). 디코드는 샘플별 "
+                        "독립(conv+GroupNorm)이라 값을 바꿔도 이미지는 동일. 기본 8 은 12GB GPU "
+                        "안전값 — 큰 GPU 에선 키워 디코드를 빠르게 할 수 있다.")
     a = p.parse_args()
 
     device = "cuda"
@@ -165,7 +173,11 @@ def main():
         t = torch.tensor([1.0, 0.0], device=device)  # 노이즈 -> 데이터 (LFM 규약)
         traj = odeint(flow, x0, t, **ode_kwargs)
         z = traj[-1]                                 # t=0 latent
-        imgs = vae.decode(z / sf).sample.clamp(-1, 1)
+        # 배치 전체를 한 번에 디코드하면 작은 GPU(≤12GB)에서 OOM. 디코드는 샘플별 독립이라
+        # dec_batch 청크로 나눠도 이미지는 bit-identical (생성 RNG/batch 는 그대로 유지).
+        imgs = torch.cat(
+            [vae.decode(z[s:s + a.dec_batch] / sf).sample.clamp(-1, 1)
+             for s in range(0, b, a.dec_batch)], 0)
         for j in range(b):
             torchvision.utils.save_image(
                 imgs[j], os.path.join(a.outdir, f"img_{idx:05d}.png"),

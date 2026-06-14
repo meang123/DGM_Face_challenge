@@ -40,6 +40,7 @@
 | guidance weight `w` | **1.05** |
 | **seed** | **0** |
 | batch | **200** (고정 — 바꾸면 난수 정렬이 달라져 이미지가 어긋남) |
+| VAE decode chunk | `--dec_batch` (기본 8 — **메모리 전용, 이미지엔 무관**). 12GB GPU 도 batch 200 그대로 실행 가능 |
 | solver | dopri5 (adaptive) |
 | 생성 장수 | 2000 (풀) → 큐레이션으로 1000 |
 | 선택 인덱스 | `cand_joint_on_quota_rand_idx.json` (seed 0 산출, 고정) |
@@ -62,6 +63,34 @@ python select_submission.py --pool out/on_w1.05 --out sub_joint_qrand
 > Stage 1 은 `--deterministic` 없이 adaptive dopri5 로 돌리므로(실제 제출과 동일) GPU·부동소수
 > 차이로 풀이 픽셀 단위로는 달라질 수 있습니다(아래 ① 참고). 픽셀 단위 검증이 목표라면 Stage 1 을
 > 건너뛰고 동봉된 `pool_on_w1.05/` 로 ②의 명령만 실행하세요.
+>
+> **GPU 메모리:** autoguidance 는 두 DiT-L/2 모델이 동시 상주해 메모리를 많이 씁니다. 12GB GPU
+> (RTX 5070 등)에서도 돌도록 VAE 디코드를 `--dec_batch`(기본 8) 청크로 처리하고
+> `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` 를 자동 설정합니다(둘 다 이미지 불변 —
+> 디코드는 샘플별 독립, 할당자 설정은 수치 무영향). **batch 200 은 그대로 유지**해도 됩니다.
+> 큰 GPU 면 `--dec_batch` 를 키워 디코드를 더 빠르게 할 수 있습니다.
+
+---
+
+## Docker (재현 환경)
+
+대회 요구 「Environment Configuration File」 충족용. 이미지는 **환경(torch 2.7.0 / CUDA 12.8
+/ cuDNN9)** 만 담고, 가중치·풀은 런타임에 `-v` 로 마운트합니다(이미지 경량 유지).
+
+```bash
+docker build -t dgm-face .
+
+# 가중치를 exp/model_120.pth, exp/model_10.pth, VAE 를 ./vae_sdmse 에 둔 번들에서:
+docker run --gpus all -v "$PWD":/workspace dgm-face bash reproduce.sh    # Stage 1+2
+
+# 큐레이션만 비트 단위 검증(GPU 불필요):
+docker run -v "$PWD":/workspace dgm-face \
+  python select_submission.py --pool pool_on_w1.05 --out sub_joint_qrand
+```
+
+- Base: `pytorch/pytorch:2.7.0-cuda12.8-cudnn9-runtime` (cu128 — RTX 50xx/Blackwell sm_120 필수).
+- `reproduce.sh` 가 **seed 0 / w 1.05 / batch 200 / dopri5** 를 고정해 Stage 1+2 를 실행합니다.
+- GPU 사용에는 호스트에 NVIDIA 드라이버 + `nvidia-container-toolkit` 가 필요합니다.
 
 ---
 
@@ -88,7 +117,8 @@ adaptive solver 는 부동소수 미세오차에 **카오스적으로 민감**�
 ```bash
 python select_submission.py --pool pool_on_w1.05 --out sub_joint_qrand
 ```
-→ 생성된 `sub_joint_qrand.zip` 이 동봉된 제출본과 **1000/1000 비트 동일**(검증 완료).
+→ 생성된 1000장이 동봉된 제출본과 **1000/1000 이미지(PNG 픽셀) 비트 동일**(검증 완료).
+zip 컨테이너 md5 는 내부 파일 mtime 차이로 달라질 수 있으나 **채점 대상인 이미지 자체는 동일**하므로 점수에 영향 없습니다.
 이 단계는 **torch·GPU 불필요**(Python 표준 라이브러리만 사용) — 즉시 검증할 수 있습니다.
 
 `pool_on_w1.05/` 가 최종 제출의 **정확한 소스 풀**(autoguidance w=1.05 로 생성한 2000장)입니다.
@@ -132,6 +162,8 @@ python select_submission.py --pool pool_on_w1.05 --out sub_joint_qrand
 **재현 산출물 / 환경**
 | 파일 | 설명 |
 |---|---|
+| `Dockerfile`, `.dockerignore` | 재현 환경(torch 2.7.0 / CUDA 12.8 / cuDNN9). 「Environment Configuration File」 |
+| `reproduce.sh` | Stage 1+2 원클릭 재현(seed 0 / w 1.05 / batch 200 / dopri5 고정) |
 | `pool_on_w1.05/` | 생성 풀 2000장 — ② 검증 기준 |
 | `sub_joint_qrand.zip` | 실제 제출 1000장 — 대조용 |
 | `requirements.txt` | 추론(생성) 의존성(torch 2.7.0 / CUDA 12.8). **평가**는 추가로 `torch-fidelity`·`top-pr`, **학습**은 추가로 `accelerate`·`wandb` + CelebV-HQ 비정렬 데이터셋 필요 |

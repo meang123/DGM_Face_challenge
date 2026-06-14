@@ -1,0 +1,16 @@
+# 도커 빌드 컨텍스트 최소화 — 이미지는 "환경"만 담는다.
+# 대용량 자산(가중치/생성 풀/제출본)은 런타임에 -v 로 마운트한다.
+exp/*.pth
+vae_sdmse/
+pool_on_w1.05/
+out/
+sub_joint_qrand/
+sub_joint_qrand.zip
+*.zip
+__pycache__/
+*.pyc
+.git/
+.gitignore
+.omc/
+LayerSync/
+models/guided_diffusion/

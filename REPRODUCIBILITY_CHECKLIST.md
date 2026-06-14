@@ -1,7 +1,7 @@
 # 재현성 평가 체크리스트 (Reproducibility Checklist)
 
-대회 재현성 평가 요구사항 — **(1) 모델·제출물 소스코드, (2) 사용 난수 seed** — 을
-이 레포지토리가 만족하는지 항목별로 점검·검증한 결과입니다.
+대회 재현성 평가 요구사항 — **(1) 모델·제출물 소스코드, (2) 환경 설정 파일(Docker),
+(3) 사용 난수 seed** — 을 이 레포지토리가 만족하는지 항목별로 점검·검증한 결과입니다.
 최종 제출물: **`sub_joint_qrand.zip`** (1000장) · LB **FID 28.5479 / IS 4.5755 / KID 0.0032 / TopPR 0.8610**.
 
 검증 환경: 로컬 `conda activate RL` (torch 2.7.0+cu128), `git` 트래킹 기준(= GitHub 업로드 내용).
@@ -50,6 +50,12 @@
 | C2 | 번들 풀 무결성 | ✅ | `pool_on_w1.05/` = 정확히 2000장(`img_00000`–`img_01999`). |
 | C3 | 제출물 zip 무결성 | ✅ | `sub_joint_qrand.zip` = 1000장(`0000.png`–`0999.png`), ZIP_STORED. |
 | C4 | 가중치로 풀 **픽셀 단위** 재생성 | ⚠️ | **설계상 불가**: dopri5(adaptive)+TF32 라 GPU·부동소수 차이에 카오스적 → 다른 GPU 면 ~992/1000 다른 얼굴. **재채점(분포·진위) 시 점수 유사**(README §①). C1 의 번들 풀 경로로 비트 재현을 보장. |
+| C5 | 제출 이미지 **실측 채점**(이번 재확인) | ✅ | RL/RTX5070, ref=`nonalignment`(35,666). 제출 1000장 그대로 채점 → 로컬 프록시 **FID 26.87 / IS 4.544 / KID 0.00185 / TopPR 0.7913** (이전 기록과 동일 = 결정적·진본 확인). |
+
+> **로컬 프록시 vs 리더보드.** 로컬 채점기(torchvision InceptionV3 + `nonalignment`)는 대회 채점기와 추출기·레퍼런스가
+> 달라 **LB 절대값과 같지 않습니다**(드리프트: FID 26.87→28.55, IS 4.54→4.58, KID 0.0018→0.0032, TopPR 0.79→0.86).
+> 그러나 **제출 이미지 = LB 가 채점한 바로 그 파일**이고 §② 재현이 그 이미지를 비트 동일하게 만들므로,
+> **같은 대회 채점기로 재채점하면 LB 값(28.5479 / 4.5755 / 0.0032 / 0.8610)이 그대로 재현**됩니다(구성상 보장).
 
 ---
 
@@ -66,10 +72,24 @@
 
 ---
 
-## E. 푸시 전 필수 조치 (Action items)
+## E. 요구사항 2 — 환경 설정 파일 (Docker)
 
-- [ ] **커밋 누락**: 현재 `README.md`·`select_submission.py`(+ 본 체크리스트) 는 working tree 에만 있고
-      마지막 커밋에 없음. `git add -A && git commit` 후 push 해야 개선된 내용이 GitHub 에 반영됨.
+| # | 점검 항목 | 결과 | 근거/검증 방법 |
+|---|---|---|---|
+| E1 | Dockerfile 제공 | ✅ | `Dockerfile` — base `pytorch/pytorch:2.7.0-cuda12.8-cudnn9-runtime`(태그 존재 확인) + `requirements.txt` 설치. |
+| E2 | 베이스가 실제 환경과 일치 | ✅ | torch 2.7.0 / CUDA 12.8(cu128) / cuDNN9 — 생성 GPU(RTX 5070, Blackwell sm_120)가 cu128 필수라 일치. |
+| E3 | 빌드 컨텍스트 경량화 | ✅ | `.dockerignore` 로 가중치(`exp/*.pth`,`vae_sdmse/`)·풀·제출본 제외 → 이미지엔 코드만, 가중치는 런타임 `-v` 마운트. |
+| E4 | 원클릭 재현 진입점 | ✅ | `reproduce.sh` — seed 0 / w 1.05 / batch 200 / dopri5 고정해 Stage 1+2 실행. |
+| E5 | (대안) pip 환경도 명시 | ✅ | `requirements.txt`(torch 2.7.0 / CUDA 12.8 빌드) — Docker 미사용 시 동일 버전 설치. |
+
+> 호스트 GPU 사용에는 NVIDIA 드라이버 + `nvidia-container-toolkit` 필요. 큐레이션(Stage 2)만 검증할 땐 `--gpus` 없이 실행 가능.
+
+---
+
+## F. 푸시 전 필수 조치 (Action items)
+
+- [ ] **커밋 누락**: 현재 `README.md`·`select_submission.py`·`Dockerfile`·`.dockerignore`·`reproduce.sh`(+ 본 체크리스트)
+      는 working tree 에만 있을 수 있음. `git add -A && git commit` 후 push 해야 GitHub 에 반영됨.
 - [ ] (선택) `requirements.txt` 에 평가용 `torch-fidelity`·`top-pr` 추가(현재는 docstring 안내만).
       einops 는 미사용(트래킹 코드 import 없음).
 - [ ] 가중치 이메일: 위 D 의 3개(`model_120.pth`,`model_10.pth`,`vae_sdmse/`) 만 첨부.
@@ -78,7 +98,8 @@
 
 ### 종합 판정
 - 요구사항 1(소스코드): **✅ 충족** — 모델·생성·큐레이션·평가·학습 전 파이프라인 self-contained, 출처/수정 문서화.
-- 요구사항 2(seed): **✅ 충족** — 생성 0 / 큐레이션 0 / 학습 1024, 전부 명시.
+- 요구사항 2(환경 설정/Docker): **✅ 충족** — `Dockerfile`(cu128 베이스)+`.dockerignore`+`reproduce.sh`, pip `requirements.txt` 병행.
+- 요구사항 3(seed): **✅ 충족** — 생성 0 / 큐레이션 0 / 학습 1024, 전부 명시.
 - 제출물 재현: **✅** 큐레이션 단계 비트 동일(1000/1000) 실측. 생성 픽셀 재현은 설계상 불가하나 분포 재현으로 대체(문서화됨).
 - 가중치: **✅** 3.72GB(≤5GB) 번들 확정.
-- ⚠️ **단, 위 E 의 커밋을 반드시 수행한 뒤 push** 할 것.
+- ⚠️ **단, 위 F 의 커밋을 반드시 수행한 뒤 push** 할 것.
